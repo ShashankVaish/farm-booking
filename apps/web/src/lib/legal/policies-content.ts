@@ -338,7 +338,7 @@ export const SHIPPING_AND_RETURNS: TermsDocument = {
             `Baagly is operated by ${business.entity}, GSTIN ${business.gstin}.`,
             `Address: ${addressLine()}`,
             'Email: info@baagly.com',
-            'Phone: +91 99977 60912, every day 9am – 9pm IST',
+            'Phone: +91 8445660018, every day 9am – 9pm IST',
           ],
         },
       ],
