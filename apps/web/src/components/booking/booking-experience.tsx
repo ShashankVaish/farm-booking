@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { EmptyState, ErrorState, Spinner } from '@/components/ui/feedback';
 import { PriceBreakdown } from '@/components/hospitality/price-breakdown';
+import { peekHandedOffBooking } from '@/lib/bookings/booking-handoff';
 import { bookingApi } from '@/lib/bookings/api';
 import { payErrorMessage } from '@/lib/bookings/payment-errors';
 import {
@@ -18,6 +19,7 @@ import {
 import { ApiError } from '@/lib/api/errors';
 import { brand } from '@/lib/config/brand';
 import styles from '@/app/(site)/dashboard/dashboard.module.css';
+import { stayDatesLabel } from '@/lib/bookings/slots';
 
 /*
   How often the page asks the server whether an open payment has landed.
@@ -45,6 +47,7 @@ function quoteFromBooking(booking: CustomerBooking): PriceQuote {
     discountAmount: String(booking.discountAmount),
     totalAmount: String(booking.totalAmount),
     currency: booking.currency,
+    slot: booking.slot,
   };
 }
 
@@ -64,7 +67,7 @@ function outcomeFromUrl(): PaymentOutcome | null {
  *
  * A full navigation rather than a fetch: the gateway must receive the request
  * from the browser itself so that it can later send the browser back to us.
- * Instamojo hands us a ready-made page URL, so this is a plain redirect; a
+ * PhonePe hands us a ready-made page URL, so this is a plain redirect; a
  * gateway that wants signed fields gets them posted from a form that is
  * created, submitted and never rendered.
  */
@@ -90,7 +93,9 @@ function submitCheckout(checkout: CheckoutForm): void {
 
 export function BookingExperience({ bookingId, confirmation }: { bookingId: string; confirmation?: boolean }) {
   const router = useRouter();
-  const [booking, setBooking] = useState<CustomerBooking | null>(null);
+  // Drawn at once from what Reserve just returned, when there is one; `load`
+  // below still refreshes it from the server.
+  const [booking, setBooking] = useState<CustomerBooking | null>(() => peekHandedOffBooking(bookingId));
   const [error, setError] = useState<string | null>(null);
   /*
     The gateway's verdict, kept apart from `error`. `load()` clears `error`
@@ -104,7 +109,7 @@ export function BookingExperience({ bookingId, confirmation }: { bookingId: stri
     every background refresh, which swapped the whole page for a spinner and
     back — the flicker. Only the very first load is allowed to blank the page.
   */
-  const [initialLoading, setInitialLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(() => !peekHandedOffBooking(bookingId));
   const [busy, setBusy] = useState(false);
   const paying = useRef(false);
 
@@ -253,7 +258,7 @@ export function BookingExperience({ bookingId, confirmation }: { bookingId: stri
         {booking.property.city ? ` · ${booking.property.city}` : ''}
       </p>
       <p className="t-body-small">
-        {booking.checkInDate.slice(0, 10)} → {booking.checkOutDate.slice(0, 10)} · {booking.guestCount} guests
+        {stayDatesLabel(booking)} · {booking.guestCount} guests
       </p>
       {booking.coupon?.code ? <p className="t-caption">Coupon {booking.coupon.code}</p> : null}
       <PriceBreakdown quote={quoteFromBooking(booking)} disclaimer={awaitingPay} />
@@ -290,14 +295,14 @@ export function BookingExperience({ bookingId, confirmation }: { bookingId: stri
         <div style={{ marginTop: 'var(--space-5)' }}>
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
             <Button onClick={() => void pay()} disabled={busy}>
-              {busy ? 'Taking you to Instamojo…' : 'Pay now'}
+              {busy ? 'Taking you to PhonePe…' : 'Pay now'}
             </Button>
             <Button href={`/properties/${booking.property.id}`} variant="ghost">
               Back to property
             </Button>
           </div>
           <p className="t-caption" style={{ marginTop: 'var(--space-3)' }}>
-            You will be taken to Instamojo to pay securely by UPI, card or netbanking, then brought back to{' '}
+            You will be taken to PhonePe to pay securely by UPI, card or netbanking, then brought back to{' '}
             {brand.name}.
           </p>
         </div>

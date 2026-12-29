@@ -33,6 +33,7 @@ import { cn } from '@/lib/cn';
 import { LocationStep } from './location-step';
 import { VerificationStep } from './verification-step';
 import styles from './host.module.css';
+import { shownNumber, wholeNumber } from '@/lib/host/whole-number';
 
 const EXTRA_AMENITIES = [
   { slug: 'music', label: 'Music system' },
@@ -68,6 +69,7 @@ function draftAsProperty(draft: ListingDraft): ApiProperty {
     basePrice: draft.weekdayPrice,
     weekendPrice: draft.weekendPrice,
     extraGuestCharge: draft.extraGuestCharge,
+    dayPartyPrice: draft.dayPartyPrice || null,
     partyRules: draft.partyRules,
     propertyRules: draft.houseRules,
     cancellationPolicy: draft.cancellationPolicy,
@@ -83,9 +85,24 @@ function draftAsProperty(draft: ListingDraft): ApiProperty {
   };
 }
 
-export function ListingWizard({ propertyId }: { propertyId?: string }) {
+export function ListingWizard({
+  propertyId,
+  mode = 'host',
+}: {
+  propertyId?: string;
+  /**
+   * 'admin': an admin editing a host's listing from the admin panel. Only the
+   * listing details are shown; the host-only steps (identity verification and
+   * signing the host agreement) are left out, and saving keeps the listing's
+   * status as it is.
+   */
+  mode?: 'host' | 'admin';
+}) {
   const router = useRouter();
   const { notify } = useToast();
+  const isAdmin = mode === 'admin';
+  // An admin stops at Preview; Verification and Submit are the host's own.
+  const lastStep = isAdmin ? WIZARD_STEPS.indexOf('Preview') : WIZARD_STEPS.length - 1;
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<ListingDraft>(emptyListing);
   const [amenities, setAmenities] = useState<AmenityRecord[]>([]);
@@ -154,10 +171,31 @@ export function ListingWizard({ propertyId }: { propertyId?: string }) {
       if (step >= 2 && (draft.location.confirmed || draft.id)) {
         await persist();
       }
-      setStep((value) => Math.min(value + 1, WIZARD_STEPS.length - 1));
+      setStep((value) => Math.min(value + 1, lastStep));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not save this listing.');
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveAdminChanges() {
+    for (let index = 0; index < lastStep; index += 1) {
+      const stepErrors = validateStep(index, draft);
+      if (Object.keys(stepErrors).length > 0) {
+        setStep(index);
+        setError(Object.values(stepErrors)[0]);
+        return;
+      }
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await persist();
+      notify('Listing updated. The host has been notified. This is audited.');
+      router.push(`/admin/properties/${saved.id ?? propertyId}`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save this listing.');
       setBusy(false);
     }
   }
@@ -280,10 +318,16 @@ export function ListingWizard({ propertyId }: { propertyId?: string }) {
 
   return (
     <div>
-      <p className="t-label">Listing wizard</p>
+      <p className="t-label">{isAdmin ? 'Admin · edit listing' : 'Listing wizard'}</p>
       <h1 className="t-h2">{draft.id ? 'Edit listing' : 'New listing'}</h1>
+      {isAdmin ? (
+        <p className="t-body-small" role="note" style={{ marginTop: 'var(--space-2)', maxWidth: '46rem' }}>
+          You are editing a host&apos;s listing as an admin. Change any detail and press Save changes; the
+          listing keeps its current status, the host is notified, and the edit is recorded in the audit log.
+        </p>
+      ) : null}
       <div className={styles.steps} role="tablist" aria-label="Listing steps">
-        {WIZARD_STEPS.map((label, index) => (
+        {WIZARD_STEPS.slice(0, lastStep + 1).map((label, index) => (
           <button
             key={label}
             type="button"
@@ -336,10 +380,10 @@ export function ListingWizard({ propertyId }: { propertyId?: string }) {
 
       {step === 2 ? (
         <div className={`${styles.panel} ${styles.twoCol}`}>
-          <Input id="guests" label="Guests" type="number" min={1} step={1} value={draft.guestCapacity} onChange={(e) => setDraft({ ...draft, guestCapacity: Math.max(0, Number(e.target.value) || 0) })} />
-          <Input id="bedrooms" label="Bedrooms" type="number" min={1} step={1} value={draft.bedrooms} onChange={(e) => setDraft({ ...draft, bedrooms: Math.max(0, Number(e.target.value) || 0) })} />
-          <Input id="bathrooms" label="Bathrooms" type="number" min={1} step={1} value={draft.bathrooms} onChange={(e) => setDraft({ ...draft, bathrooms: Math.max(0, Number(e.target.value) || 0) })} />
-          <Input id="beds" label="Beds" type="number" min={1} step={1} value={draft.meta.beds} onChange={(e) => setDraft({ ...draft, meta: { ...draft.meta, beds: Math.max(0, Number(e.target.value) || 0) } })} />
+          <Input id="guests" label="Guests" type="text" inputMode="numeric" pattern="[0-9]*" placeholder="0" value={shownNumber(draft.guestCapacity)} onChange={(e) => setDraft({ ...draft, guestCapacity: wholeNumber(e.target.value) })} />
+          <Input id="bedrooms" label="Bedrooms" type="text" inputMode="numeric" pattern="[0-9]*" placeholder="0" value={shownNumber(draft.bedrooms)} onChange={(e) => setDraft({ ...draft, bedrooms: wholeNumber(e.target.value) })} />
+          <Input id="bathrooms" label="Bathrooms" type="text" inputMode="numeric" pattern="[0-9]*" placeholder="0" value={shownNumber(draft.bathrooms)} onChange={(e) => setDraft({ ...draft, bathrooms: wholeNumber(e.target.value) })} />
+          <Input id="beds" label="Beds" type="text" inputMode="numeric" pattern="[0-9]*" placeholder="0" value={shownNumber(draft.meta.beds)} onChange={(e) => setDraft({ ...draft, meta: { ...draft.meta, beds: wholeNumber(e.target.value) } })} />
         </div>
       ) : null}
 
@@ -462,10 +506,9 @@ export function ListingWizard({ propertyId }: { propertyId?: string }) {
 
       {step === 5 ? (
         <div className={`${styles.panel} ${styles.twoCol}`}>
-          <Input id="weekday" label="Weekday price (₹)" type="number" inputMode="numeric" min={0} step={1} value={draft.weekdayPrice} onChange={(e) => setDraft({ ...draft, weekdayPrice: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />
-          <Input id="weekend" label="Weekend price (₹)" type="number" inputMode="numeric" min={0} step={1} value={draft.weekendPrice} onChange={(e) => setDraft({ ...draft, weekendPrice: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />
-          <Input id="extra" label="Extra guest charge (₹)" type="number" inputMode="numeric" min={0} step={1} value={draft.extraGuestCharge} onChange={(e) => setDraft({ ...draft, extraGuestCharge: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />
-          <Input id="minstay" label="Minimum stay (nights)" type="number" inputMode="numeric" min={1} step={1} value={draft.meta.minStay} onChange={(e) => setDraft({ ...draft, meta: { ...draft.meta, minStay: Math.max(0, Math.trunc(Number(e.target.value) || 0)) } })} />
+          <Input id="weekday" label="Weekday price (₹)" hint="What a night party costs Monday to Friday." type="text" inputMode="numeric" pattern="[0-9]*" placeholder="0" value={shownNumber(draft.weekdayPrice)} onChange={(e) => setDraft({ ...draft, weekdayPrice: wholeNumber(e.target.value) })} />
+          <Input id="weekend" label="Weekend price (₹)" hint="What a night party costs on Saturday and Sunday. Empty means the weekday price." type="text" inputMode="numeric" pattern="[0-9]*" placeholder="0" value={shownNumber(draft.weekendPrice)} onChange={(e) => setDraft({ ...draft, weekendPrice: wholeNumber(e.target.value) })} />
+          <Input id="extra" label="Extra guest charge (₹)" type="text" inputMode="numeric" pattern="[0-9]*" placeholder="0" value={shownNumber(draft.extraGuestCharge)} onChange={(e) => setDraft({ ...draft, extraGuestCharge: wholeNumber(e.target.value) })} />
           <Textarea
             id="seasonal"
             label="Seasonal pricing (optional)"
@@ -482,7 +525,7 @@ export function ListingWizard({ propertyId }: { propertyId?: string }) {
           <fieldset className={styles.slotGroup}>
             <legend className="t-h4">When can this place be booked?</legend>
             <p className="t-body-small" style={{ margin: '0 0 var(--space-4)' }}>
-              Pick every sitting you let this place out for. Guests see these on your listing.
+              Choose a day party, a night party, or both. Guests only see — and can only book — the ones you turn on.
             </p>
 
             <SlotOption
@@ -495,6 +538,9 @@ export function ListingWizard({ propertyId }: { propertyId?: string }) {
               end={draft.meta.dayEnd}
               onStart={(dayStart) => setDraft({ ...draft, meta: { ...draft.meta, dayStart } })}
               onEnd={(dayEnd) => setDraft({ ...draft, meta: { ...draft.meta, dayEnd } })}
+              price={draft.dayPartyPrice}
+              onPrice={(dayPartyPrice) => setDraft({ ...draft, dayPartyPrice })}
+              priceHint="What guests pay for one day party. Leave empty to charge the same as a night party (your weekday / weekend price)."
             />
 
             <SlotOption
@@ -508,32 +554,10 @@ export function ListingWizard({ propertyId }: { propertyId?: string }) {
               onStart={(nightStart) => setDraft({ ...draft, meta: { ...draft.meta, nightStart } })}
               onEnd={(nightEnd) => setDraft({ ...draft, meta: { ...draft.meta, nightEnd } })}
             />
+            {draft.meta.nightSlot ? (
+              <p className={styles.slotHint}>A night party is charged at your weekday / weekend price from the Pricing step.</p>
+            ) : null}
 
-            <div className={styles.slotBlock}>
-              <Checkbox
-                id="slot-overnight"
-                label="Overnight stay"
-                checked={draft.meta.overnight}
-                onChange={(e) => setDraft({ ...draft, meta: { ...draft.meta, overnight: e.target.checked } })}
-              />
-              <p className={styles.slotHint}>Guests stay the night and check out the next day.</p>
-              {draft.meta.overnight ? (
-                <div className={styles.twoCol}>
-                  <TimeField
-                    id="checkin"
-                    label="Check-in time"
-                    value={draft.meta.checkIn}
-                    onChange={(checkIn) => setDraft({ ...draft, meta: { ...draft.meta, checkIn } })}
-                  />
-                  <TimeField
-                    id="checkout"
-                    label="Check-out time"
-                    value={draft.meta.checkOut}
-                    onChange={(checkOut) => setDraft({ ...draft, meta: { ...draft.meta, checkOut } })}
-                  />
-                </div>
-              ) : null}
-            </div>
 
           </fieldset>
           <Textarea id="cancel" label="Cancellation policy" rows={4} value={draft.cancellationPolicy} onChange={(e) => setDraft({ ...draft, cancellationPolicy: e.target.value })} />
@@ -668,14 +692,22 @@ export function ListingWizard({ propertyId }: { propertyId?: string }) {
         <Button variant="ghost" disabled={step === 0} onClick={() => setStep((value) => Math.max(0, value - 1))}>
           Back
         </Button>
-        {step < WIZARD_STEPS.length - 1 ? (
-          <Button onClick={() => void goNext()} disabled={busy}>
+        {step < lastStep ? (
+          <Button onClick={() => void goNext()} disabled={busy} variant={isAdmin ? 'secondary' : 'primary'}>
             {busy ? 'Saving…' : 'Continue'}
           </Button>
         ) : null}
-        <Button variant="secondary" onClick={() => void saveDraft()} disabled={busy || !draft.location.confirmed}>
-          Save draft
-        </Button>
+        {isAdmin ? (
+          // Available from every step: an admin fixing one field should not
+          // have to walk through the rest.
+          <Button onClick={() => void saveAdminChanges()} disabled={busy} loading={busy}>
+            {busy ? 'Saving…' : 'Save changes'}
+          </Button>
+        ) : (
+          <Button variant="secondary" onClick={() => void saveDraft()} disabled={busy || !draft.location.confirmed}>
+            Save draft
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -703,14 +735,13 @@ function validateStep(step: number, draft: ListingDraft): Record<string, string>
   }
   if (step === 5) {
     if (draft.weekdayPrice <= 0) return { price: 'Set a weekday price.' };
-    if (draft.meta.minStay < 1) return { minStay: 'Minimum stay must be at least 1 night.' };
     return {};
   }
   if (step === 6) {
     // A listing with every sitting switched off cannot be booked at all, which
     // is never what a host means to publish.
-    if (!draft.meta.daySlot && !draft.meta.nightSlot && !draft.meta.overnight) {
-      return { slots: 'Choose at least one — day party, night party or overnight stay.' };
+    if (!draft.meta.daySlot && !draft.meta.nightSlot) {
+      return { slots: 'Choose at least one — a day party or a night party.' };
     }
     return {};
   }
@@ -774,6 +805,9 @@ function SlotOption({
   end,
   onStart,
   onEnd,
+  price,
+  onPrice,
+  priceHint,
 }: {
   id: string;
   label: string;
@@ -784,6 +818,10 @@ function SlotOption({
   end: string;
   onStart: (value: string) => void;
   onEnd: (value: string) => void;
+  /** Its own price, for a sitting that has one (the day party). */
+  price?: number;
+  onPrice?: (value: number) => void;
+  priceHint?: string;
 }) {
   return (
     <div className={styles.slotBlock}>
@@ -801,6 +839,19 @@ function SlotOption({
             <TimeField id={`${id}-end`} label="Ends" value={end} onChange={onEnd} />
           </div>
           <p className={styles.slotSummary}>{formatSlotRange(start, end)}</p>
+          {onPrice ? (
+            <Input
+              id={`${id}-price`}
+              label={`${label} price (₹)`}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              placeholder="Same as night party"
+              value={shownNumber(price ?? 0)}
+              onChange={(e) => onPrice(wholeNumber(e.target.value))}
+              hint={priceHint}
+            />
+          ) : null}
         </>
       ) : null}
     </div>

@@ -58,6 +58,8 @@ function otpMessage(code: string, fallback: string) {
   if (code === 'OTP_COOLDOWN') return 'Please wait before requesting another code.';
   if (code === 'OTP_LOCKED') return 'Too many attempts. Request a new code.';
   if (code === 'OTP_RATE_LIMITED') return 'Too many OTP requests. Try again later.';
+  if (code === 'SMS_PROVIDER_ERROR') return 'We could not send the code just now. Please try again in a moment.';
+  if (code === 'ACCOUNT_DISABLED') return 'This account has been disabled. Contact support for help.';
   return fallback;
 }
 
@@ -79,6 +81,50 @@ function Notice({ children }: { children: React.ReactNode }) {
   );
 }
 
+type OtpChannel = 'whatsapp' | 'sms';
+
+/*
+  The resend step. A WhatsApp send the gateway accepted still does not prove
+  the number uses WhatsApp, so once the timer runs out the person can ask for
+  the code by SMS instead.
+*/
+function ResendCode({
+  seconds,
+  busy,
+  channel,
+  onResend,
+}: {
+  seconds: number;
+  busy: boolean;
+  channel: OtpChannel;
+  onResend: (via?: OtpChannel) => void;
+}) {
+  if (seconds > 0) {
+    return (
+      <Button type="button" variant="ghost" block disabled>
+        {`Resend in ${seconds}s`}
+      </Button>
+    );
+  }
+  if (channel === 'sms') {
+    return (
+      <Button type="button" variant="ghost" block disabled={busy} onClick={() => onResend('sms')}>
+        Resend code by SMS
+      </Button>
+    );
+  }
+  return (
+    <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
+      <Button type="button" variant="ghost" block disabled={busy} onClick={() => onResend()}>
+        Resend on WhatsApp
+      </Button>
+      <Button type="button" variant="secondary" block disabled={busy} onClick={() => onResend('sms')}>
+        Not on WhatsApp? Send by SMS
+      </Button>
+    </div>
+  );
+}
+
 export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: boolean; onAuthenticated?: () => void }) {
   const router = useRouter();
   const search = useSearchParams();
@@ -90,8 +136,46 @@ export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: 
   const [code, setCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  // Where the last code went: WhatsApp first, SMS as the fallback or on request.
+  const [channel, setChannel] = useState<OtpChannel>('whatsapp');
+
+  // Back to the number field, so a mistyped number can be replaced. The code
+  // sent to the old number simply expires unused.
+  function changeNumber() {
+    setOtpSent(false);
+    setCode('');
+    setSeconds(0);
+    setError(null);
+  }
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set after a first-time phone sign-in: the account exists, but as "Guest".
+  const [askName, setAskName] = useState(false);
+  const [name, setName] = useState('');
+
+  function finishSignIn() {
+    onAuthenticated?.();
+    router.push(next);
+    router.refresh();
+  }
+
+  async function saveName(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (trimmed.length < 2) {
+      setError('Enter at least 2 characters, or skip for now.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await apiClient.patch('/api/auth/me', { name: trimmed });
+      finishSignIn();
+    } catch (err) {
+      setError(authErrorMessage(err, 'Could not save your name. You can add it later from your profile.'));
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (seconds <= 0) return;
@@ -130,7 +214,7 @@ export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: 
     }
   }
 
-  async function requestOtp() {
+  async function requestOtp(via?: OtpChannel) {
     setBusy(true);
     setError(null);
     try {
@@ -139,11 +223,12 @@ export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: 
         setError('Enter a valid 10-digit Indian mobile number.');
         return;
       }
-      const result = await apiClient.post<{ resendAvailableAt: string }>(
+      const result = await apiClient.post<{ resendAvailableAt: string; channel?: OtpChannel }>(
         '/api/auth/otp/request',
-        { phone: mobile, purpose: 'LOGIN' },
+        { phone: mobile, purpose: 'LOGIN', ...(via ? { channel: via } : {}) },
         { auth: false },
       );
+      setChannel(result.channel ?? 'sms');
       setOtpSent(true);
       const wait = Math.max(0, Math.ceil((new Date(result.resendAvailableAt).getTime() - Date.now()) / 1000));
       setSeconds(wait || 60);
@@ -164,7 +249,7 @@ export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: 
         setError('Enter a valid 10-digit Indian mobile number.');
         return;
       }
-      const result = await apiClient.post<{ user: AuthUser; accessToken: string }>(
+      const result = await apiClient.post<{ user: AuthUser; accessToken: string; isNewUser?: boolean }>(
         '/api/auth/otp/verify',
         { phone: mobile, code: code.trim(), purpose: 'LOGIN' },
         { auth: false },
@@ -175,9 +260,13 @@ export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: 
         return;
       }
       memoryTokenStore.setAccessToken(result.accessToken);
-      onAuthenticated?.();
-      router.push(next);
-      router.refresh();
+      // A number with no account was just given one. Ask what to call them
+      // before moving on; the account works either way.
+      if (result.isNewUser && !adminOnly) {
+        setAskName(true);
+        return;
+      }
+      finishSignIn();
     } catch (err) {
       setError(err instanceof ApiError ? otpMessage(err.code, err.message) : authErrorMessage(err, 'Could not verify OTP.'));
     } finally {
@@ -185,15 +274,40 @@ export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: 
     }
   }
 
-  const canResend = seconds === 0;
-
-  const body = (
+  const body = askName ? (
+    <>
+      <Notice>Welcome! Your account is ready.</Notice>
+      {error ? <Alert>{error}</Alert> : null}
+      <form className={styles.stack} onSubmit={saveName} style={{ marginTop: 'var(--space-5)' }}>
+        <Input
+          id="new-name"
+          label="What should we call you?"
+          autoComplete="name"
+          autoFocus
+          minLength={2}
+          maxLength={120}
+          required
+          placeholder="Your name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <Button className={styles.submit} type="submit" block disabled={busy} loading={busy}>
+          {busy ? 'Saving…' : 'Continue'}
+        </Button>
+      </form>
+    </>
+  ) : (
     <>
       <Segmented label="Sign-in method" value={mode} options={METHODS} onChange={setMode} />
 
       {error ? <Alert>{error}</Alert> : null}
       {otpSent && mode === 'otp' && !error ? (
-        <Notice>Code sent. Enter it below to continue.</Notice>
+        <Notice>{channel === 'whatsapp' ? 'Code sent on WhatsApp.' : 'Code sent by SMS.'} Enter it below to continue.</Notice>
+      ) : null}
+      {mode === 'otp' && !otpSent && !adminOnly ? (
+        <p className="t-caption" style={{ marginTop: 'var(--space-3)' }}>
+          New here? Just enter your number: we&apos;ll create your account when you verify the code.
+        </p>
       ) : null}
 
       {mode === 'email' ? (
@@ -234,8 +348,17 @@ export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: 
             placeholder="10-digit Indian mobile"
             required
             value={phone}
+            readOnly={otpSent}
             onChange={(e) => setPhone(e.target.value)}
           />
+          {otpSent ? (
+            <p className="t-caption" style={{ marginTop: 'calc(var(--space-2) * -1)' }}>
+              Code sent {channel === 'whatsapp' ? 'on WhatsApp' : 'by SMS'} to +91 {phone.replace(/\D/g, '').slice(-10)}.{' '}
+              <button type="button" className={styles.linkButton} onClick={changeNumber} disabled={busy}>
+                Change number
+              </button>
+            </p>
+          ) : null}
           {otpSent ? (
             <Input
               id="otp"
@@ -244,17 +367,16 @@ export function LoginForm({ adminOnly = false, onAuthenticated }: { adminOnly?: 
               autoComplete="one-time-code"
               pattern="[0-9]{6}"
               required
+              maxLength={6}
               value={code}
-              onChange={(e) => setCode(e.target.value)}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
             />
           ) : null}
           <Button className={styles.submit} type="submit" block disabled={busy} loading={busy}>
             {busy ? 'Please wait…' : otpSent ? 'Verify and sign in' : 'Send code'}
           </Button>
           {otpSent ? (
-            <Button type="button" variant="ghost" block disabled={!canResend || busy} onClick={() => void requestOtp()}>
-              {canResend ? 'Resend code' : `Resend in ${seconds}s`}
-            </Button>
+            <ResendCode seconds={seconds} busy={busy} channel={channel} onResend={(via) => void requestOtp(via)} />
           ) : null}
         </form>
       )}
@@ -326,6 +448,17 @@ export function RegisterForm() {
   const [code, setCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  // Where the last code went: WhatsApp first, SMS as the fallback or on request.
+  const [channel, setChannel] = useState<OtpChannel>('whatsapp');
+
+  // Back to the number field, so a mistyped number can be replaced. The code
+  // sent to the old number simply expires unused.
+  function changeNumber() {
+    setOtpSent(false);
+    setCode('');
+    setSeconds(0);
+    setError(null);
+  }
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /*
@@ -454,7 +587,7 @@ export function RegisterForm() {
     }
   }
 
-  async function requestOtp() {
+  async function requestOtp(via?: OtpChannel) {
     setBusy(true);
     setError(null);
     try {
@@ -467,11 +600,12 @@ export function RegisterForm() {
         setError('Enter your full name.');
         return;
       }
-      const result = await apiClient.post<{ resendAvailableAt: string }>(
+      const result = await apiClient.post<{ resendAvailableAt: string; channel?: OtpChannel }>(
         '/api/auth/otp/request',
-        { phone: mobile, purpose: 'REGISTER' },
+        { phone: mobile, purpose: 'REGISTER', ...(via ? { channel: via } : {}) },
         { auth: false },
       );
+      setChannel(result.channel ?? 'sms');
       setOtpSent(true);
       const wait = Math.max(0, Math.ceil((new Date(result.resendAvailableAt).getTime() - Date.now()) / 1000));
       setSeconds(wait || 60);
@@ -523,7 +657,7 @@ export function RegisterForm() {
 
       {error ? <Alert>{error}</Alert> : null}
       {otpSent && mode === 'otp' && !error ? (
-        <Notice>Code sent. Enter it below to continue.</Notice>
+        <Notice>{channel === 'whatsapp' ? 'Code sent on WhatsApp.' : 'Code sent by SMS.'} Enter it below to continue.</Notice>
       ) : null}
 
       {mode === 'email' ? (
@@ -671,8 +805,17 @@ export function RegisterForm() {
             pattern="[6-9][0-9]{9}"
             placeholder="10-digit Indian mobile"
             value={phone}
+            readOnly={otpSent}
             onChange={(e) => setPhone(e.target.value)}
           />
+          {otpSent ? (
+            <p className="t-caption" style={{ marginTop: 'calc(var(--space-2) * -1)' }}>
+              Code sent {channel === 'whatsapp' ? 'on WhatsApp' : 'by SMS'} to +91 {phone.replace(/\D/g, '').slice(-10)}.{' '}
+              <button type="button" className={styles.linkButton} onClick={changeNumber} disabled={busy}>
+                Change number
+              </button>
+            </p>
+          ) : null}
           {otpSent ? (
             <Input
               id="otp-code"
@@ -680,17 +823,16 @@ export function RegisterForm() {
               required
               inputMode="numeric"
               autoComplete="one-time-code"
+              maxLength={6}
               value={code}
-              onChange={(e) => setCode(e.target.value)}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
             />
           ) : null}
           <Button className={styles.submit} type="submit" block disabled={busy} loading={busy}>
             {busy ? 'Please wait…' : otpSent ? 'Verify and continue' : 'Send code'}
           </Button>
           {otpSent ? (
-            <Button type="button" variant="ghost" block disabled={seconds > 0 || busy} onClick={() => void requestOtp()}>
-              {seconds > 0 ? `Resend in ${seconds}s` : 'Resend code'}
-            </Button>
+            <ResendCode seconds={seconds} busy={busy} channel={channel} onResend={(via) => void requestOtp(via)} />
           ) : null}
         </form>
       )}

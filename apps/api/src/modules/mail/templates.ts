@@ -146,16 +146,25 @@ export function signupOtpEmail(input: {
   code: string;
   ttlMinutes: number;
   brandName: string;
+  /** 'account': confirming an email for an existing account, e.g. before booking. */
+  context?: 'signup' | 'account';
 }): RenderedEmail {
+  const forAccount = input.context === 'account';
+  const intro = forAccount
+    ? 'Use this code to confirm this email address for your account. Your booking confirmations and receipts will be sent here.'
+    : 'Use this code to confirm your email address and finish creating your account.';
+  const ignore = forAccount
+    ? 'If you did not ask for this, ignore this email.</strong> The address is not added to any account unless the code is entered.'
+    : 'If you did not try to sign up, ignore this email.</strong> Nobody can use this code without access to your inbox, and no account is created until it is entered.';
   const body = `
-          ${paragraph('Use this code to confirm your email address and finish creating your account.')}
+          ${paragraph(intro)}
           <table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0;">
             <tr>
               <td style="padding:18px 30px;background:${BRAND.cream};border-radius:12px;color:${BRAND.ink};font-size:32px;font-weight:700;letter-spacing:0.32em;font-family:'SFMono-Regular',Consolas,monospace;">${escapeHtml(input.code)}</td>
             </tr>
           </table>
           ${paragraph(`The code expires in ${input.ttlMinutes} minute${input.ttlMinutes === 1 ? '' : 's'}.`)}
-          ${paragraph(`<strong style="color:${BRAND.ink};">If you did not try to sign up, ignore this email.</strong> Nobody can use this code without access to your inbox, and no account is created until it is entered.`)}`;
+          ${paragraph(`<strong style="color:${BRAND.ink};">${ignore}`)}`;
 
   return {
     subject: `${input.code} is your ${input.brandName} verification code`,
@@ -171,7 +180,9 @@ export function signupOtpEmail(input: {
       `Your ${input.brandName} verification code is ${input.code}.`,
       `It expires in ${input.ttlMinutes} minute${input.ttlMinutes === 1 ? '' : 's'}.`,
       '',
-      'If you did not try to sign up, ignore this email. No account is created until the code is entered.',
+      forAccount
+        ? 'If you did not ask for this, ignore this email. The address is not added to any account unless the code is entered.'
+        : 'If you did not try to sign up, ignore this email. No account is created until the code is entered.',
     ].join('\n'),
   };
 }
@@ -221,6 +232,9 @@ export function existingAccountEmail(input: {
 
 // --- Booking confirmed -----------------------------------------------------
 
+/** A day or night party: what it is and when it starts and ends. */
+export type StaySlot = { label: string; from: string; to: string };
+
 export type BookingEmailData = {
   guestName: string;
   propertyTitle: string;
@@ -228,6 +242,8 @@ export type BookingEmailData = {
   checkIn: Date | string;
   checkOut: Date | string;
   guests: number;
+  /** Set for a day or night party; an overnight stay leaves it empty. */
+  slot?: StaySlot | null;
   total: number | string;
   bookingId: string;
   brandName: string;
@@ -243,7 +259,75 @@ export type BookingEmailData = {
   address?: string | null;
   mapUrl?: string | null;
   directionsUrl?: string | null;
+  /*
+    The host's name and verified mobile, so the guest can coordinate arrival.
+    Like the address, only ever filled in for a confirmed booking, and the
+    phone only when the host verified it with an OTP.
+  */
+  hostContactName?: string | null;
+  hostContactPhone?: string | null;
 };
+
+/** "9876543210" → "+91 98765 43210"; anything else is shown as stored. */
+export function displayIndianMobile(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  const local =
+    digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+  if (/^[6-9]\d{9}$/.test(local)) {
+    return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
+  }
+  return phone;
+}
+
+/** Digits only, with the country code, as tel: and wa.me links want them. */
+function internationalDigits(phone: string): string | null {
+  const digits = phone.replace(/\D/g, '');
+  if (/^[6-9]\d{9}$/.test(digits)) return `91${digits}`;
+  if (/^91[6-9]\d{9}$/.test(digits)) return digits;
+  return null;
+}
+
+/**
+ * The host contact block, shown only once a booking is confirmed: the name,
+ * a tap-to-call number and a WhatsApp link, which is how most guests in India
+ * actually reach a host on the day.
+ */
+function hostContactBlock(data: BookingEmailData): string {
+  const name = (data.hostContactName ?? '').trim();
+  const phone = (data.hostContactPhone ?? '').trim();
+  if (!name && !phone) return '';
+
+  const lines: string[] = [];
+  if (name) {
+    lines.push(
+      `<p style="margin:0 0 6px;color:${BRAND.ink};font-size:15px;line-height:1.6;font-weight:600;">${escapeHtml(name)}</p>`,
+    );
+  }
+  const digits = phone ? internationalDigits(phone) : null;
+  if (phone) {
+    const links = [
+      `<a href="tel:+${escapeHtml(digits ?? phone)}" style="color:${BRAND.coral};font-weight:600;text-decoration:underline;">Call ${escapeHtml(displayIndianMobile(phone))}</a>`,
+    ];
+    if (digits) {
+      links.push(
+        `<a href="https://wa.me/${digits}" style="color:${BRAND.coral};font-weight:600;text-decoration:underline;">WhatsApp</a>`,
+      );
+    }
+    lines.push(
+      `<p style="margin:0;font-size:14px;line-height:1.6;">${links.join(' &nbsp;·&nbsp; ')}</p>`,
+    );
+  }
+
+  return `
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0 0;">
+            <tr>
+              <td style="padding:16px 18px;background:${BRAND.cream};border-radius:12px;">
+                <p style="margin:0 0 8px;color:${BRAND.muted};font-size:12px;letter-spacing:0.08em;text-transform:uppercase;">Your host</p>
+                ${lines.join('\n                ')}
+              </td>
+            </tr>
+          </table>`;
+}
 
 /**
  * The address block, shown only once a booking is confirmed.
@@ -291,22 +375,62 @@ function addressBlock(data: BookingEmailData): string {
           </table>`;
 }
 
+/** Check-in and check-out, or for a party what it is and its hours. */
+function stayRows(data: BookingEmailData): DetailRow[] {
+  if (data.slot) {
+    return [
+      { label: 'Booking', value: data.slot.label },
+      { label: 'Starts', value: data.slot.from },
+      { label: 'Ends', value: data.slot.to },
+    ];
+  }
+  return [
+    { label: 'Check-in', value: formatStayDate(data.checkIn) },
+    { label: 'Check-out', value: formatStayDate(data.checkOut) },
+  ];
+}
+
+/** "stay", or "day party" / "night party". */
+function stayNoun(data: BookingEmailData): string {
+  return data.slot ? data.slot.label.toLowerCase() : 'stay';
+}
+
+/** The same rows for the plain-text part, labels padded to `width`. */
+function stayText(data: BookingEmailData, width: number): string[] {
+  return stayRows(data).map(
+    ({ label, value }) => `${`${label}:`.padEnd(width)}${value}`,
+  );
+}
+
 export function bookingConfirmedEmail(data: BookingEmailData): RenderedEmail {
   const rows = detailRows([
     { label: 'Property', value: data.propertyTitle },
     { label: 'Where', value: data.location },
-    { label: 'Check-in', value: formatStayDate(data.checkIn) },
-    { label: 'Check-out', value: formatStayDate(data.checkOut) },
+    ...stayRows(data),
     { label: 'Guests', value: String(data.guests) },
     { label: 'Total paid', value: formatInr(data.total) },
   ]);
 
   const body = `
-          ${paragraph(`Hi ${escapeHtml(firstName(data.guestName))}, your payment went through and your stay is confirmed. The host has been told to expect you.`)}
+          ${paragraph(`Hi ${escapeHtml(firstName(data.guestName))}, your payment went through and your ${escapeHtml(stayNoun(data))} is confirmed. The host has been told to expect you.`)}
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;">${rows}</table>
           ${addressBlock(data)}
+          ${hostContactBlock(data)}
           ${button('View your booking', data.bookingUrl)}
           ${paragraph(`<span style="color:${BRAND.muted};font-size:13px;">Booking reference ${escapeHtml(shortRef(data.bookingId))}</span>`)}`;
+
+  const hostLines: string[] = [];
+  const hostName = (data.hostContactName ?? '').trim();
+  const hostPhone = (data.hostContactPhone ?? '').trim();
+  if (hostName || hostPhone) {
+    hostLines.push('', 'Your host:');
+    if (hostName) hostLines.push(`  ${hostName}`);
+    if (hostPhone) {
+      hostLines.push(`  Phone: ${displayIndianMobile(hostPhone)}`);
+      const digits = internationalDigits(hostPhone);
+      if (digits) hostLines.push(`  WhatsApp: https://wa.me/${digits}`);
+    }
+  }
 
   const addressLines: string[] = [];
   if ((data.address ?? '').trim()) {
@@ -319,23 +443,23 @@ export function bookingConfirmedEmail(data: BookingEmailData): RenderedEmail {
   return {
     subject: `Confirmed — ${data.propertyTitle}, ${formatStayDate(data.checkIn)}`,
     html: layout({
-      preheader: `Your stay at ${data.propertyTitle} is confirmed.`,
-      heading: 'Your stay is confirmed',
+      preheader: `Your ${stayNoun(data)} at ${data.propertyTitle} is confirmed.`,
+      heading: `Your ${stayNoun(data)} is confirmed`,
       body,
       brandName: data.brandName,
     }),
     text: [
-      'Your stay is confirmed',
+      `Your ${stayNoun(data)} is confirmed`,
       '',
-      `Hi ${firstName(data.guestName)}, your payment went through and your stay is confirmed.`,
+      `Hi ${firstName(data.guestName)}, your payment went through and your ${stayNoun(data)} is confirmed.`,
       '',
       `Property:   ${data.propertyTitle}`,
       `Where:      ${data.location}`,
-      `Check-in:   ${formatStayDate(data.checkIn)}`,
-      `Check-out:  ${formatStayDate(data.checkOut)}`,
+      ...stayText(data, 12),
       `Guests:     ${data.guests}`,
       `Total paid: ${formatInr(data.total)}`,
       ...addressLines,
+      ...hostLines,
       '',
       `View your booking: ${data.bookingUrl}`,
       `Booking reference ${shortRef(data.bookingId)}`,
@@ -350,8 +474,7 @@ export function hostBookingConfirmedEmail(
   const rows = detailRows([
     { label: 'Property', value: data.propertyTitle },
     { label: 'Guest', value: data.guestName },
-    { label: 'Check-in', value: formatStayDate(data.checkIn) },
-    { label: 'Check-out', value: formatStayDate(data.checkOut) },
+    ...stayRows(data),
     { label: 'Guests', value: String(data.guests) },
   ]);
 
@@ -376,8 +499,7 @@ export function hostBookingConfirmedEmail(
       'These dates are now blocked on your calendar.',
       '',
       `Guest:     ${data.guestName}`,
-      `Check-in:  ${formatStayDate(data.checkIn)}`,
-      `Check-out: ${formatStayDate(data.checkOut)}`,
+      ...stayText(data, 11),
       `Guests:    ${data.guests}`,
       '',
       `Open your calendar: ${data.bookingUrl}`,
@@ -393,8 +515,7 @@ export function paymentPendingEmail(
 ): RenderedEmail {
   const rows = detailRows([
     { label: 'Property', value: data.propertyTitle },
-    { label: 'Check-in', value: formatStayDate(data.checkIn) },
-    { label: 'Check-out', value: formatStayDate(data.checkOut) },
+    ...stayRows(data),
     { label: 'Guests', value: String(data.guests) },
     { label: 'Amount due', value: formatInr(data.total) },
   ]);
@@ -420,8 +541,7 @@ export function paymentPendingEmail(
       'confirmed until payment is complete.',
       '',
       `Property:   ${data.propertyTitle}`,
-      `Check-in:   ${formatStayDate(data.checkIn)}`,
-      `Check-out:  ${formatStayDate(data.checkOut)}`,
+      ...stayText(data, 12),
       `Guests:     ${data.guests}`,
       `Amount due: ${formatInr(data.total)}`,
       '',

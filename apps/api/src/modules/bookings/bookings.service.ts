@@ -5,7 +5,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { BookingStatus, Prisma, PropertyStatus } from '@prisma/client';
+import {
+  BookingSlot,
+  BookingStatus,
+  Prisma,
+  PropertyStatus,
+} from '@prisma/client';
 import { ErrorCodes } from '../../common/constants/error-codes';
 import { UserRoles } from '../../common/constants/roles';
 import {
@@ -36,7 +41,16 @@ import { AuditActions, AuditService } from '../../common/audit.service';
 import { bookingDetailInclude } from './booking-include';
 import { MailService } from '../mail/mail.service';
 import { paymentPendingEmail } from '../mail/templates';
+import { bookingCancelledWhatsApp } from '../notifications/whatsapp-templates';
 import { PlatformSettingsService } from '../settings/platform-settings.service';
+import { needsEmailVerification } from '../auth/email-verification.service';
+import {
+  SLOT_LABEL,
+  describeSlot,
+  isSlotOffered,
+  readListingSlots,
+  slotHours,
+} from './booking-slot';
 
 @Injectable()
 export class BookingsService {
@@ -54,6 +68,7 @@ export class BookingsService {
   async quote(dto: QuoteBookingDto, userId?: string) {
     const property = await this.requireApprovedProperty(dto.propertyId);
     this.assertStay(property.guestCapacity, dto);
+    const slot = this.assertSlot(property, dto);
     const coupon = await this.resolveCoupon(dto.couponCode, dto, userId);
     const breakdown = this.pricing.quote({
       property,
@@ -61,6 +76,7 @@ export class BookingsService {
       checkOut: dto.checkOutDate,
       guestCount: dto.guestCount,
       coupon,
+      slot,
     });
     await this.availability.assertRangeAvailable(
       dto.propertyId,
@@ -71,6 +87,7 @@ export class BookingsService {
   }
 
   async create(user: RequestUser, dto: CreateBookingDto) {
+    await this.assertBookableAccount(user.id);
     const property = await this.requireApprovedProperty(dto.propertyId);
 
     /*
@@ -94,6 +111,7 @@ export class BookingsService {
     }
 
     this.assertStay(property.guestCapacity, dto);
+    const slot = this.assertSlot(property, dto);
 
     const existingOpen = await this.prisma.booking.findFirst({
       where: {
@@ -101,6 +119,7 @@ export class BookingsService {
         propertyId: dto.propertyId,
         checkInDate: toUtcDateOnly(dto.checkInDate),
         checkOutDate: toUtcDateOnly(dto.checkOutDate),
+        slot,
         status: {
           in: [BookingStatus.PENDING, BookingStatus.PAYMENT_PENDING],
         },
@@ -114,6 +133,7 @@ export class BookingsService {
         checkOut: dto.checkOutDate,
         guestCount: dto.guestCount,
         coupon,
+        slot,
       });
       return { booking: existingOpen, pricing: breakdown, idempotent: true };
     }
@@ -125,6 +145,7 @@ export class BookingsService {
       checkOut: dto.checkOutDate,
       guestCount: dto.guestCount,
       coupon,
+      slot,
     });
 
     try {
@@ -145,6 +166,8 @@ export class BookingsService {
             checkInDate: toUtcDateOnly(dto.checkInDate),
             checkOutDate: toUtcDateOnly(dto.checkOutDate),
             guestCount: dto.guestCount,
+            slot,
+            ...slotHours(readListingSlots(property.propertyRules), slot),
             baseAmount: breakdown.baseAmount,
             weekendAmount: breakdown.weekendAmount,
             extraGuestAmount: breakdown.extraGuestAmount,
@@ -159,6 +182,10 @@ export class BookingsService {
               })),
             },
           },
+          // The same shape as GET /bookings/:id, so the checkout page can draw
+          // the booking straight from this response instead of fetching it
+          // again right after the guest taps Reserve.
+          include: bookingDetailInclude,
         });
 
         if (coupon) {
@@ -190,6 +217,7 @@ export class BookingsService {
           checkIn: booking.checkInDate,
           checkOut: booking.checkOutDate,
           guests: booking.guestCount,
+          slot: describeSlot(booking),
           total: Number(breakdown.totalAmount),
           bookingId: booking.id,
           brandName: this.mail.brandName(),
@@ -363,6 +391,15 @@ export class BookingsService {
       body: `Your booking for ${booking.property.title} was cancelled.`,
       metadata: { bookingId: booking.id, reason: dto.reason },
       dedupeKey: `BOOKING_CANCELLED:${booking.id}:${booking.customerId}`,
+      whatsapp: (to) =>
+        bookingCancelledWhatsApp({
+          guestName: to.name,
+          propertyTitle: booking.property.title,
+          checkIn: booking.checkInDate,
+          checkOut: booking.checkOutDate,
+          slot: describeSlot(booking),
+          bookingId: booking.id,
+        }),
     });
     await this.notifications.notify({
       userId: booking.property.ownerId,
@@ -374,6 +411,26 @@ export class BookingsService {
     });
 
     return { booking: updated, refund };
+  }
+
+  /**
+   * A phone sign-up must confirm a real email before booking: the
+   * confirmation, the exact address, receipts and refund notices all go by
+   * email. The site asks for it at Reserve; this is the check that holds when
+   * the site is bypassed.
+   */
+  private async assertBookableAccount(userId: string) {
+    const account = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, emailVerifiedAt: true },
+    });
+    if (account && needsEmailVerification(account)) {
+      throw new BadRequestException({
+        errorCode: ErrorCodes.EMAIL_VERIFICATION_REQUIRED,
+        message:
+          'Add and confirm your email before booking, so we can send your confirmation.',
+      });
+    }
   }
 
   async complete(id: string, user: RequestUser) {
@@ -457,6 +514,37 @@ export class BookingsService {
     }
   }
 
+  /**
+   * The slot being booked, checked against what the listing offers. A day or
+   * night party is a single date, so it must be exactly one night long.
+   */
+  private assertSlot(
+    property: { propertyRules: string | null },
+    dto: { slot?: BookingSlot; checkInDate: string; checkOutDate: string },
+  ): BookingSlot {
+    // A request without a slot (an older page) books the night party.
+    const slot = dto.slot ?? BookingSlot.NIGHT;
+    if (!isSlotOffered(readListingSlots(property.propertyRules), slot)) {
+      throw new BadRequestException({
+        errorCode: ErrorCodes.SLOT_NOT_OFFERED,
+        message:
+          slot === BookingSlot.OVERNIGHT
+            ? 'Overnight stays are not offered. Book a day party or a night party.'
+            : `This place does not offer a ${SLOT_LABEL[slot].toLowerCase()}. Choose another option.`,
+      });
+    }
+    if (
+      slot !== BookingSlot.OVERNIGHT &&
+      enumerateNights(dto.checkInDate, dto.checkOutDate).length !== 1
+    ) {
+      throw new BadRequestException({
+        errorCode: ErrorCodes.INVALID_DATE_RANGE,
+        message: `A ${SLOT_LABEL[slot].toLowerCase()} is booked for a single date.`,
+      });
+    }
+    return slot;
+  }
+
   private async requireApprovedProperty(propertyId: string) {
     const property = await this.prisma.property.findUnique({
       where: { id: propertyId },
@@ -497,6 +585,7 @@ export class BookingsService {
       checkIn: dto.checkInDate,
       checkOut: dto.checkOutDate,
       guestCount: dto.guestCount,
+      slot: dto.slot,
     });
     const subtotal = money(preview.baseAmount)
       .plus(preview.weekendAmount)

@@ -1,5 +1,6 @@
 import {
   bookingConfirmedEmail,
+  displayIndianMobile,
   escapeHtml,
   firstName,
   formatInr,
@@ -336,5 +337,82 @@ describe('propertySubmittedEmail', () => {
     const email = propertySubmittedEmail(input);
     expect(email.text.length).toBeGreaterThan(0);
     expect(email.text).not.toContain('<');
+  });
+});
+
+describe('host contact in the confirmation', () => {
+  const withHost = stay({
+    hostContactName: 'Meera Kapoor',
+    hostContactPhone: '9876543210',
+  });
+
+  it('gives the guest the host name, a call link and a WhatsApp link', () => {
+    const rendered = bookingConfirmedEmail(withHost);
+    expect(rendered.html).toContain('Your host');
+    expect(rendered.html).toContain('Meera Kapoor');
+    expect(rendered.html).toContain('href="tel:+919876543210"');
+    expect(rendered.html).toContain('href="https://wa.me/919876543210"');
+    expect(rendered.text).toContain('Phone: +91 98765 43210');
+    expect(rendered.text).toContain('WhatsApp: https://wa.me/919876543210');
+  });
+
+  it('shows the name alone when the host has no verified phone', () => {
+    const rendered = bookingConfirmedEmail(
+      stay({ hostContactName: 'Meera Kapoor', hostContactPhone: null }),
+    );
+    expect(rendered.html).toContain('Meera Kapoor');
+    expect(rendered.html).not.toContain('tel:');
+    expect(rendered.html).not.toContain('wa.me');
+  });
+
+  it('leaves the block out entirely when there is no host detail', () => {
+    const rendered = bookingConfirmedEmail(stay());
+    expect(rendered.html).not.toContain('Your host');
+    expect(rendered.text).not.toContain('Your host');
+  });
+
+  it('escapes a host name so it cannot inject markup', () => {
+    const rendered = bookingConfirmedEmail(
+      stay({ hostContactName: '<img src=x onerror=alert(1)>' }),
+    );
+    expect(rendered.html).not.toContain('<img src=x');
+  });
+
+  it('never puts host contact in the payment-pending email', () => {
+    const rendered = paymentPendingEmail({ ...withHost, holdMinutes: 30 });
+    expect(rendered.html).not.toContain('9876543210');
+    expect(rendered.text).not.toContain('9876543210');
+  });
+
+  it('formats Indian mobiles for reading', () => {
+    expect(displayIndianMobile('9876543210')).toBe('+91 98765 43210');
+    expect(displayIndianMobile('+91 98765-43210')).toBe('+91 98765 43210');
+    expect(displayIndianMobile('12345')).toBe('12345');
+  });
+});
+
+describe('party bookings', () => {
+  const party = {
+    ...stay(),
+    slot: {
+      label: 'Day party',
+      from: 'Wed, 7 Oct, 2026, 10:30 am',
+      to: 'Wed, 7 Oct, 2026, 6:00 pm',
+    },
+  };
+
+  it('shows what was booked and its hours instead of check-in and check-out', () => {
+    const rendered = bookingConfirmedEmail(party);
+    expect(rendered.html).toContain('Day party');
+    expect(rendered.html).toContain('10:30 am');
+    expect(rendered.html).not.toContain('Check-out');
+    expect(rendered.text).toContain('Starts:     Wed, 7 Oct, 2026, 10:30 am');
+    expect(rendered.text).toContain('Your day party is confirmed');
+  });
+
+  it('keeps check-in and check-out for an overnight stay', () => {
+    const rendered = bookingConfirmedEmail(stay());
+    expect(rendered.text).toContain('Check-in:');
+    expect(rendered.text).toContain('Your stay is confirmed');
   });
 });

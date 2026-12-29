@@ -10,8 +10,8 @@ import { publicEnv } from '@/lib/config/env';
  * outside India.
  */
 const support = {
-  phone: '+91 99977 60912',
-  phoneHref: 'tel:+919997760912',
+  phone: '+91 8445660018',
+  phoneHref: 'tel:+918445660018',
   email: 'info@baagly.com',
   emailHref: 'mailto:info@baagly.com',
   hours: 'Every day, 9am – 9pm IST',

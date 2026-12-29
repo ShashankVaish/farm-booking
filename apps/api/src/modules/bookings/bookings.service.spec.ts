@@ -70,6 +70,13 @@ describe('BookingsService', () => {
 
     const prisma = {
       property: { findUnique: jest.fn().mockResolvedValue(property) },
+      // A guest who has confirmed an email; phone-only accounts are refused.
+      user: {
+        findUnique: jest.fn().mockResolvedValue({
+          email: 'guest@example.com',
+          emailVerifiedAt: new Date(),
+        }),
+      },
       booking: {
         findUnique: jest.fn(),
         findFirst: jest.fn().mockResolvedValue(null),
@@ -139,6 +146,27 @@ describe('BookingsService', () => {
     expect(prisma.$transaction).toHaveBeenCalled();
   });
 
+  it('refuses a phone-only account until it confirms an email', async () => {
+    const { service, prisma } = setup();
+    prisma.user.findUnique.mockResolvedValue({
+      email: 'phone-9876543210@otp.local',
+      emailVerifiedAt: null,
+    });
+    await expect(
+      service.create(customer, {
+        propertyId: 'prop-1',
+        checkInDate: '2026-10-01',
+        checkOutDate: '2026-10-02',
+        guestCount: 2,
+      }),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({
+        errorCode: 'EMAIL_VERIFICATION_REQUIRED',
+      }),
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('rejects a concurrent double-booking uniqueness failure', async () => {
     const { service } = setup({ secondCallFails: true });
     const dto = {
@@ -150,6 +178,81 @@ describe('BookingsService', () => {
     await service.create(customer, dto);
     await expect(service.create(customer, dto)).rejects.toMatchObject({
       response: expect.objectContaining({ errorCode: 'DATES_UNAVAILABLE' }),
+    });
+  });
+
+  describe('day and night parties', () => {
+    const partyRules = [
+      '---host-meta-v1---',
+      'daySlot:true',
+      'dayStart:10:30',
+      'dayEnd:18:00',
+      'nightSlot:false',
+      'overnight:true',
+      '---host-meta-v1---',
+      'No loud music after 22:00',
+    ].join('\n');
+
+    it('books an offered day party for one date and saves its hours', async () => {
+      const { service, prisma, tx } = setup();
+      prisma.property.findUnique.mockResolvedValue({
+        ...property,
+        propertyRules: partyRules,
+      });
+      await service.create(customer, {
+        propertyId: 'prop-1',
+        checkInDate: '2026-10-01',
+        checkOutDate: '2026-10-02',
+        guestCount: 2,
+        slot: 'DAY',
+      });
+      expect(tx.booking.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            slot: 'DAY',
+            slotStartTime: '10:30',
+            slotEndTime: '18:00',
+          }),
+        }),
+      );
+    });
+
+    it('refuses a slot the listing does not offer', async () => {
+      const { service, prisma } = setup();
+      prisma.property.findUnique.mockResolvedValue({
+        ...property,
+        propertyRules: partyRules,
+      });
+      await expect(
+        service.quote({
+          propertyId: 'prop-1',
+          checkInDate: '2026-10-01',
+          checkOutDate: '2026-10-02',
+          guestCount: 2,
+          slot: 'NIGHT',
+        }),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ errorCode: 'SLOT_NOT_OFFERED' }),
+      });
+    });
+
+    it('refuses a party that spans more than one date', async () => {
+      const { service, prisma } = setup();
+      prisma.property.findUnique.mockResolvedValue({
+        ...property,
+        propertyRules: partyRules,
+      });
+      await expect(
+        service.quote({
+          propertyId: 'prop-1',
+          checkInDate: '2026-10-01',
+          checkOutDate: '2026-10-03',
+          guestCount: 2,
+          slot: 'DAY',
+        }),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ errorCode: 'INVALID_DATE_RANGE' }),
+      });
     });
   });
 

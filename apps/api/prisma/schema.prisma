@@ -37,6 +37,15 @@ enum AvailabilityStatus {
   BLOCKED
 }
 
+/// What a booking is for. Guests book a DAY or NIGHT party, each for one
+/// date; OVERNIGHT is kept only for bookings made before parties replaced
+/// overnight stays. Every slot shares the one-booking-per-date lock.
+enum BookingSlot {
+  OVERNIGHT
+  DAY
+  NIGHT
+}
+
 enum BookingStatus {
   PENDING
   PAYMENT_PENDING
@@ -63,10 +72,11 @@ enum PaymentStatus {
 
 enum PaymentProviderType {
   // Earlier gateways stay so the rows written under them remain readable.
-  // New payments are INSTAMOJO.
+  // New payments are PHONEPE.
   RAZORPAY
   PAYU
   INSTAMOJO
+  PHONEPE
 }
 
 enum DiscountType {
@@ -133,7 +143,7 @@ model User {
 
   ownerProfile           OwnerProfile?
   properties             Property[]
-  bookings               Booking[]               @relation("CustomerBookings")
+  bookings               Booking[]                 @relation("CustomerBookings")
   reviews                Review[]
   wishlistItems          WishlistItem[]
   notifications          Notification[]
@@ -197,55 +207,61 @@ model PlatformSetting {
 }
 
 model Property {
-  id                 String         @id @default(uuid())
+  id                 String       @id @default(uuid())
   ownerId            String
   title              String
-  slug               String         @unique
-  description        String         @db.Text
+  slug               String       @unique
+  description        String       @db.Text
   propertyType       PropertyType
   location           String
   city               String
   state              String
-  country            String         @default("India")
+  country            String       @default("India")
   pincode            String?
   address            String
-  latitude           Decimal        @db.Decimal(10, 7)
-  longitude          Decimal        @db.Decimal(10, 7)
+  latitude           Decimal      @db.Decimal(10, 7)
+  longitude          Decimal      @db.Decimal(10, 7)
   guestCapacity      Int
   bedrooms           Int
   bathrooms          Int
-  basePrice          Decimal        @db.Decimal(12, 2)
-  weekendPrice       Decimal?       @db.Decimal(12, 2)
-  extraGuestCharge   Decimal?       @db.Decimal(12, 2)
-  partyRules         String?        @db.Text
-  propertyRules      String?        @db.Text
-  cancellationPolicy String?        @db.Text
-  isPartyFriendly    Boolean        @default(false)
-  isAdultOnly        Boolean        @default(false)
-  isCoupleFriendly   Boolean        @default(false)
+  basePrice          Decimal      @db.Decimal(12, 2)
+  weekendPrice       Decimal?     @db.Decimal(12, 2)
+  extraGuestCharge   Decimal?     @db.Decimal(12, 2)
+  // Flat price for one day party. Null means it costs the same as a night
+  // party, which is always charged at basePrice / weekendPrice.
+  dayPartyPrice      Decimal?     @db.Decimal(12, 2)
+  partyRules         String?      @db.Text
+  propertyRules      String?      @db.Text
+  cancellationPolicy String?      @db.Text
+  isPartyFriendly    Boolean      @default(false)
+  isAdultOnly        Boolean      @default(false)
+  isCoupleFriendly   Boolean      @default(false)
 
   // Awarded by an admin after a manual check, never set by the host. It is
   // deliberately absent from CreatePropertyDto and UpdatePropertyDto, so a host
   // sending `isTrusted` is rejected outright by the global validation pipe
   // rather than having the field quietly ignored.
-  isTrusted          Boolean        @default(false)
-  trustedAt          DateTime?
-  averageRating      Decimal        @default(0) @db.Decimal(3, 2)
-  reviewCount        Int            @default(0)
-  status             PropertyStatus @default(DRAFT)
-  deletedAt          DateTime?
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  isTrusted     Boolean        @default(false)
+  trustedAt     DateTime?
+  averageRating Decimal        @default(0) @db.Decimal(3, 2)
+  reviewCount   Int            @default(0)
+  // Admin switch: false hides this listing's reviews (and its rating) from
+  // guests. Reviews are kept and still counted; nothing is deleted.
+  reviewsVisible Boolean       @default(true)
+  status        PropertyStatus @default(DRAFT)
+  deletedAt     DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 
-  owner         User               @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  images        PropertyImage[]
-  amenities     PropertyAmenity[]
-  availability  Availability[]
-  bookings      Booking[]
-  reviews       Review[]
-  wishlistItems WishlistItem[]
-  documents     PropertyDocument[]
-  bookingNights BookingNight[]
+  owner                User                      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  images               PropertyImage[]
+  amenities            PropertyAmenity[]
+  availability         Availability[]
+  bookings             Booking[]
+  reviews              Review[]
+  wishlistItems        WishlistItem[]
+  documents            PropertyDocument[]
+  bookingNights        BookingNight[]
   agreementAcceptances HostAgreementAcceptance[]
 
   @@index([city, status])
@@ -339,6 +355,11 @@ model Booking {
   checkInDate      DateTime      @db.Date
   checkOutDate     DateTime      @db.Date
   guestCount       Int
+  slot             BookingSlot   @default(OVERNIGHT)
+  // The sitting's hours ("HH:MM") as the host listed them when this was
+  // booked, so a later change to the listing does not rewrite this booking.
+  slotStartTime    String?
+  slotEndTime      String?
   baseAmount       Decimal       @db.Decimal(12, 2)
   weekendAmount    Decimal       @default(0) @db.Decimal(12, 2)
   extraGuestAmount Decimal       @default(0) @db.Decimal(12, 2)
@@ -371,7 +392,7 @@ model Booking {
 model Payment {
   id                String              @id @default(uuid())
   bookingId         String
-  provider          PaymentProviderType @default(INSTAMOJO)
+  provider          PaymentProviderType @default(PHONEPE)
   providerPaymentId String?
   providerOrderId   String?
   amount            Decimal             @db.Decimal(12, 2)
@@ -458,6 +479,9 @@ model NotificationPreference {
   propertyRejection   Boolean  @default(true)
   newReview           Boolean  @default(true)
   coupon              Boolean  @default(true)
+  // WhatsApp needs the customer's explicit opt-in (Meta policy), so it is off
+  // until they turn it on, and only ever sent to a verified phone.
+  whatsapp            Boolean  @default(false)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -673,4 +697,28 @@ model HostAgreementAcceptance {
   @@unique([agreementId, propertyId])
   @@index([propertyId])
   @@index([userId])
+}
+
+// Monthly plans a host can subscribe to for listing properties. Admins author
+// them; the host dashboard shows the active ones as a price list. Subscribing
+// happens off-site for now (the host contacts the team), so nothing here
+// records which host picked which plan and listing creation is not limited by
+// it.
+model SubscriptionPlan {
+  id           String   @id @default(uuid())
+  name         String
+  description  String?
+  monthlyPrice Decimal  @db.Decimal(12, 2)
+  // Listings the plan covers; null means unlimited.
+  listingLimit Int?
+  // Shown as a bullet list on the plan card, in this order.
+  features     String[]
+  isActive     Boolean  @default(true)
+  // Highlights the card as the recommended plan.
+  isFeatured   Boolean  @default(false)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
 }

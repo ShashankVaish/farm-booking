@@ -10,6 +10,7 @@ import { validateEnv } from './config/env.validation';
 import { AdminModule } from './modules/admin/admin.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { AmenitiesModule } from './modules/amenities/amenities.module';
+import { SubscriptionPlansModule } from './modules/subscription-plans/subscription-plans.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { AvailabilityModule } from './modules/availability/availability.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
@@ -18,6 +19,7 @@ import { HealthModule } from './modules/health/health.module';
 import { LocationsModule } from './modules/locations/locations.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { MailModule } from './modules/mail/mail.module';
+import { DeliveryModule } from './modules/delivery/delivery.module';
 import { MediaModule } from './modules/media/media.module';
 import { OwnerModule } from './modules/owner/owner.module';
 import { PaymentsModule } from './modules/payments/payments.module';
@@ -29,6 +31,7 @@ import { SearchModule } from './modules/search/search.module';
 import { SupportModule } from './modules/support/support.module';
 import { WishlistModule } from './modules/wishlist/wishlist.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ResponseCacheModule } from './common/cache/response-cache.module';
 
 @Module({
   imports: [
@@ -60,11 +63,9 @@ import { PrismaModule } from './prisma/prisma.module';
               'req.body.cvc',
               'req.body.otp',
               'TWILIO_AUTH_TOKEN',
-              'INSTAMOJO_AUTH_TOKEN',
-              'INSTAMOJO_SALT',
-              'INSTAMOJO_API_KEY',
-              'req.headers.x-api-key',
-              'req.headers.x-auth-token',
+              'PHONEPE_CLIENT_SECRET',
+              'PHONEPE_WEBHOOK_PASSWORD',
+              'WHATSAPP_ACCESS_TOKEN',
               'GOOGLE_MAPS_API_KEY',
               'ADMIN_PASSWORD',
             ],
@@ -92,8 +93,10 @@ import { PrismaModule } from './prisma/prisma.module';
       }),
     }),
     PrismaModule,
+    ResponseCacheModule,
     SettingsModule,
     MailModule,
+    DeliveryModule,
     HealthModule,
     AuthModule,
     LocationsModule,
@@ -101,6 +104,7 @@ import { PrismaModule } from './prisma/prisma.module';
     NotificationsModule,
     CouponsModule,
     AmenitiesModule,
+    SubscriptionPlansModule,
     PropertiesModule,
     AgreementsModule,
     SearchModule,

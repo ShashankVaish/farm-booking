@@ -1,4 +1,10 @@
+/** What a booking is for. A day or night party is always one date. */
+export type BookingSlotKey = 'OVERNIGHT' | 'DAY' | 'NIGHT';
+
 export type PriceQuote = {
+  slot?: BookingSlotKey;
+  /** True when a party was charged at the host's own flat price for it. */
+  slotPriced?: boolean;
   nights: number;
   weekdayNights?: number;
   weekendNights?: number;
@@ -26,6 +32,9 @@ export type CustomerBooking = {
   checkInDate: string;
   checkOutDate: string;
   guestCount: number;
+  slot?: BookingSlotKey;
+  slotStartTime?: string | null;
+  slotEndTime?: string | null;
   baseAmount: string | number;
   weekendAmount: string | number;
   extraGuestAmount: string | number;
@@ -80,14 +89,23 @@ export const PAYMENT_OUTCOME_MESSAGE: Record<PaymentOutcome, string> = {
   failed: 'The payment was declined. You can try again without creating a new booking.',
   cancelled: 'The payment was cancelled before it completed. Your dates are still held.',
   pending:
-    'The gateway has your payment but we could not confirm it yet. This page will update on its own; if it does not, contact support with your booking ID.',
+    "We haven't had confirmation of this payment yet. If you completed it, this page updates on its own in a minute or two; if you didn't, your dates are still held and you can pay below.",
   unverified:
     'We received a response we could not verify. If you were charged, contact support with your booking ID and nothing will be lost.',
   unknown: 'We could not match that payment to a booking. Check your trips, or contact support.',
 };
 
-export function openBookingKey(propertyId: string, checkIn: string, checkOut: string, guests: number): string {
-  return `open-booking:${propertyId}:${checkIn}:${checkOut}:${guests}`;
+export function openBookingKey(
+  propertyId: string,
+  checkIn: string,
+  checkOut: string,
+  guests: number,
+  slot: BookingSlotKey = 'OVERNIGHT',
+): string {
+  // An overnight key keeps its old shape, so a hold made before slots existed
+  // is still found.
+  const base = `open-booking:${propertyId}:${checkIn}:${checkOut}:${guests}`;
+  return slot === 'OVERNIGHT' ? base : `${base}:${slot}`;
 }
 
 export function paymentStatusLabel(booking: CustomerBooking): string {

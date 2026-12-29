@@ -13,6 +13,8 @@ import { paginated } from '../../common/pagination';
 import { slugify } from '../../common/slug';
 import { isUuid } from '../../common/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DeliveryQueue } from '../delivery/delivery-queue.service';
+import { PlatformSettingsService } from '../settings/platform-settings.service';
 import { AgreementsService } from '../agreements/agreements.service';
 import { MailService } from '../mail/mail.service';
 import { propertySubmittedEmail } from '../mail/templates';
@@ -28,6 +30,11 @@ import {
   assertPropertyStatusTransition,
   canManageProperty,
 } from './property-status';
+import { AuditActions, AuditService } from '../../common/audit.service';
+import {
+  NotificationTypes,
+  NotificationsService,
+} from '../notifications/notifications.service';
 
 const publicInclude = {
   images: { orderBy: { sortOrder: 'asc' as const } },
@@ -43,13 +50,25 @@ export class PropertiesService {
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
     private readonly agreements: AgreementsService,
+    private readonly delivery: DeliveryQueue,
+    private readonly settings: PlatformSettingsService,
+    private readonly notifications: NotificationsService,
+    private readonly audit: AuditService,
   ) {}
 
   async create(user: RequestUser, dto: CreatePropertyDto) {
-    if (user.role !== UserRoles.OWNER && user.role !== UserRoles.ADMIN) {
+    /*
+      Hosts create listings; admins only edit them. A listing created by an
+      admin would belong to the admin account — no host, no payout
+      destination, no agreement — so it is refused rather than half-owned.
+    */
+    if (user.role !== UserRoles.OWNER) {
       throw new ForbiddenException({
         errorCode: ErrorCodes.FORBIDDEN,
-        message: 'Only owners can create properties.',
+        message:
+          user.role === UserRoles.ADMIN
+            ? 'Admins can edit listings but not create them. Listings are created by hosts.'
+            : 'Only hosts can create properties.',
       });
     }
 
@@ -57,7 +76,7 @@ export class PropertiesService {
 
     return this.prisma.property.create({
       data: {
-        ownerId: user.role === UserRoles.ADMIN ? user.id : user.id,
+        ownerId: user.id,
         title: dto.title.trim(),
         slug: slugify(dto.title),
         description: dto.description.trim(),
@@ -76,6 +95,7 @@ export class PropertiesService {
         basePrice: dto.basePrice,
         weekendPrice: dto.weekendPrice,
         extraGuestCharge: dto.extraGuestCharge,
+        dayPartyPrice: dto.dayPartyPrice,
         partyRules: dto.partyRules,
         propertyRules: dto.propertyRules,
         cancellationPolicy: dto.cancellationPolicy,
@@ -178,6 +198,12 @@ export class PropertiesService {
         message:
           'Verify your mobile number before submitting a listing for review.',
       });
+    }
+
+    // The admin decides whether identity documents are required at all
+    // (Admin → Settings). The verified mobile above is always required.
+    if (!this.settings.hostKycRequired()) {
+      return;
     }
 
     const kycStatus = owner.ownerProfile?.kycStatus;
@@ -291,10 +317,44 @@ export class PropertiesService {
     });
 
     if (submittedForReview) {
+      // Queued, not sent: the SMTP server takes seconds and the host's
+      // submission is already saved either way.
       await this.notifyAdminOfSubmission(saved.id);
     }
 
+    if (user.role === UserRoles.ADMIN && property.ownerId !== user.id) {
+      await this.recordAdminEdit(user.id, property, dto);
+    }
+
     return saved;
+  }
+
+  /**
+   * An admin changed a host's listing: the change is audited with which parts
+   * were touched, and the host is told, so an edit is never silent.
+   */
+  private async recordAdminEdit(
+    adminId: string,
+    property: { id: string; ownerId: string; title: string },
+    dto: UpdatePropertyDto,
+  ): Promise<void> {
+    const changed = Object.keys(dto).filter(
+      (key) => dto[key as keyof UpdatePropertyDto] !== undefined,
+    );
+    await this.audit.record({
+      actorId: adminId,
+      action: AuditActions.PROPERTY_EDITED_BY_ADMIN,
+      entityType: 'Property',
+      entityId: property.id,
+      metadata: { ownerId: property.ownerId, changed },
+    });
+    await this.notifications.notify({
+      userId: property.ownerId,
+      type: NotificationTypes.PROPERTY_EDITED,
+      title: 'Your listing was updated',
+      body: `Our team updated the details of "${property.title}". Open the listing to review the changes.`,
+      metadata: { propertyId: property.id, changed },
+    });
   }
 
   /**
@@ -313,7 +373,7 @@ export class PropertiesService {
         This runs after the transaction has committed, so anything thrown here
         would report a failure for a submission that actually succeeded — the
         host would see an error and resubmit a listing already in the queue.
-        `sendQuietly` swallows transport failures, but the lookup and render
+        Queuing never throws on a transport failure, but the lookup and render
         above it can still throw, so the whole path is guarded rather than
         trusting one link in it.
       */
@@ -354,7 +414,7 @@ export class PropertiesService {
       brandName: this.mail.brandName(),
     });
 
-    await this.mail.sendQuietly({ to, ...email });
+    await this.delivery.enqueueEmail({ to, ...email });
   }
 
   async remove(id: string, user: RequestUser) {

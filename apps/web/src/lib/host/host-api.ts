@@ -1,6 +1,8 @@
 import { apiClient } from '@/lib/api/client';
 import { toQueryString } from '@/lib/api/query';
+import type { SubscriptionPlan } from '@/lib/plans/plans';
 import type { AuthUser, AvailabilityDay, Paginated, ApiProperty, ApiReview } from '@/lib/properties/types';
+import type { BookingSlotKey } from '@/lib/bookings/types';
 
 export type OwnerOverview = {
   propertyCount: number;
@@ -17,6 +19,9 @@ export type OwnerOverview = {
     id: string;
     checkInDate: string;
     checkOutDate: string;
+    slot?: BookingSlotKey;
+    slotStartTime?: string | null;
+    slotEndTime?: string | null;
     status: string;
     property: { id: string; title: string };
   }>;
@@ -33,6 +38,9 @@ export type OwnerBooking = {
   status: string;
   checkInDate: string;
   checkOutDate: string;
+  slot?: BookingSlotKey;
+  slotStartTime?: string | null;
+  slotEndTime?: string | null;
   guestCount: number;
   totalAmount: string | number;
   property: { id: string; title: string };
@@ -94,6 +102,8 @@ export type HostKycStatus = {
   bankIfsc: string | null;
   bankName: string | null;
   bankAccountSaved: boolean;
+  /** Set by the admin: whether Aadhaar and PAN are required to list. */
+  documentsRequired?: boolean;
   canSubmitListing: boolean;
 };
 
@@ -110,6 +120,7 @@ export type HostAgreementView = {
 };
 
 export const hostApi = {
+  plans: () => apiClient.get<SubscriptionPlan[]>('/api/subscription-plans', { auth: false }),
   kyc: () => apiClient.get<HostKycStatus>('/api/owner/kyc'),
   requestKycPhoneOtp: (phone: string) =>
     apiClient.post<{ sent: true; phone: string; expiresAt: string; resendAvailableAt: string }>(

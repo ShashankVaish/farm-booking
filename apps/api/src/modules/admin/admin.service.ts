@@ -224,26 +224,30 @@ export class AdminService {
 
   settings() {
     const feeBps = this.pricing.platformFeeBps();
-    const gatewayKey = this.config.get<string>('INSTAMOJO_API_KEY')?.trim();
-    const gatewayToken = this.config
-      .get<string>('INSTAMOJO_AUTH_TOKEN')
-      ?.trim();
-    const gatewaySalt = this.config.get<string>('INSTAMOJO_SALT')?.trim();
+    const read = (key: string) => this.config.get<string>(key)?.trim();
+    const gatewayId = read('PHONEPE_CLIENT_ID');
+    const gatewaySecret = read('PHONEPE_CLIENT_SECRET');
+    const webhookUser = read('PHONEPE_WEBHOOK_USERNAME');
+    const webhookPassword = read('PHONEPE_WEBHOOK_PASSWORD');
     return {
       platformFeeBps: feeBps,
       platformFeePercent: feeBps / 100,
       bookingExpireMinutes: this.platformSettings.getNumber(
         'BOOKING_EXPIRE_MINUTES',
       ),
-      paymentProvider: 'INSTAMOJO',
-      // Instamojo has no sandbox any more; every configured key is live.
-      paymentMode: 'live',
-      paymentConfigured: Boolean(gatewayKey && gatewayToken),
-      webhookVerification: Boolean(gatewaySalt),
+      hostKycRequired: this.platformSettings.hostKycRequired(),
+      paymentProvider: 'PHONEPE',
+      paymentMode:
+        read('PHONEPE_ENV')?.toUpperCase() === 'PRODUCTION' ? 'live' : 'test',
+      paymentConfigured: Boolean(gatewayId && gatewaySecret),
+      webhookVerification: Boolean(webhookUser && webhookPassword),
       smsProvider: (
         this.config.get<string>('SMS_PROVIDER') ?? 'console'
       ).toLowerCase(),
       smsConfigured: this.smsConfigured(),
+      whatsappConfigured: Boolean(
+        read('WHATSAPP_ACCESS_TOKEN') && read('WHATSAPP_PHONE_NUMBER_ID'),
+      ),
       // Reported the same way as SMS: a mail transport that quietly logs
       // instead of sending is exactly the failure that hid the OTP problem, so
       // it has to be visible in the panel rather than only in the boot log.
@@ -430,6 +434,7 @@ export class AdminService {
       isPartyFriendly: property.isPartyFriendly,
       isTrusted: property.isTrusted,
       trustedAt: property.trustedAt,
+      reviewsVisible: property.reviewsVisible,
       // Who signed the host agreement for this listing, and whether that
       // signature is against the version currently in force.
       agreement: await this.agreements.acceptanceForProperty(property.id),
@@ -457,6 +462,9 @@ export class AdminService {
           : null,
         extraGuestCharge: property.extraGuestCharge
           ? money(property.extraGuestCharge).toFixed(2)
+          : null,
+        dayPartyPrice: property.dayPartyPrice
+          ? money(property.dayPartyPrice).toFixed(2)
           : null,
       },
       rules: {
@@ -552,6 +560,49 @@ export class AdminService {
    * would put the mark on something guests cannot book, and it would survive
    * quietly if the listing were later approved without a second look.
    */
+  /**
+   * Shows or hides a listing's reviews on the site. Hidden reviews are kept
+   * (and keep counting towards the rating), so turning them back on restores
+   * everything exactly as it was.
+   */
+  async setPropertyReviewsVisible(
+    id: string,
+    visible: boolean,
+    actorId: string,
+  ) {
+    const property = await this.prisma.property.findUnique({
+      where: { id },
+      select: { id: true, reviewsVisible: true },
+    });
+    if (!property) {
+      throw new NotFoundException({
+        errorCode: ErrorCodes.PROPERTY_NOT_FOUND,
+        message: 'Property not found.',
+      });
+    }
+    if (property.reviewsVisible === visible) {
+      return { id, reviewsVisible: visible, unchanged: true };
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const next = await tx.property.update({
+        where: { id },
+        data: { reviewsVisible: visible },
+        select: { id: true, reviewsVisible: true },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          action: visible
+            ? AuditActions.PROPERTY_REVIEWS_SHOWN
+            : AuditActions.PROPERTY_REVIEWS_HIDDEN,
+          entityType: 'Property',
+          entityId: id,
+        },
+      });
+      return next;
+    });
+  }
+
   async setPropertyTrusted(id: string, trusted: boolean, actorId: string) {
     const property = await this.prisma.property.findUnique({ where: { id } });
     if (!property) {
@@ -838,10 +889,17 @@ export class AdminService {
    * settings payload is environment-derived and read-only.
    */
   async updateSettings(
-    dto: { platformFeeBps?: number; bookingExpireMinutes?: number },
+    dto: {
+      platformFeeBps?: number;
+      bookingExpireMinutes?: number;
+      hostKycRequired?: boolean;
+    },
     actorId: string,
   ) {
     const updates: Array<[EditableSettingKey, number]> = [];
+    if (dto.hostKycRequired !== undefined) {
+      updates.push(['HOST_KYC_REQUIRED', dto.hostKycRequired ? 1 : 0]);
+    }
     if (dto.platformFeeBps !== undefined) {
       updates.push(['PLATFORM_FEE_BPS', dto.platformFeeBps]);
     }

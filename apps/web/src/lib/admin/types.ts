@@ -38,6 +38,7 @@ export type AdminProperty = {
   city: string;
   state: string;
   status: string;
+  reviewsVisible?: boolean;
   createdAt: string;
   owner?: { id: string; name: string; email: string };
 };
@@ -45,6 +46,7 @@ export type AdminProperty = {
 export type AdminPropertyDetail = {
   id: string;
   status: string;
+  reviewsVisible?: boolean;
   title: string;
   slug: string;
   description: string;
@@ -265,12 +267,15 @@ export type AdminSettings = {
   platformFeeBps: number;
   platformFeePercent: number;
   bookingExpireMinutes: number;
+  /** Whether hosts must submit Aadhaar and PAN before listing. */
+  hostKycRequired?: boolean;
   paymentProvider: string;
   paymentMode: 'test' | 'live';
   paymentConfigured: boolean;
   webhookVerification: boolean;
   smsProvider: string;
   smsConfigured: boolean;
+  whatsappConfigured?: boolean;
   mailProvider: string;
   /** False when the API fell back to logging emails instead of sending them. */
   mailConfigured: boolean;

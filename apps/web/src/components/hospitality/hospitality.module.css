@@ -27,15 +27,32 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
-  transition: border-color var(--duration-fast) var(--easing-standard);
+  transition:
+    border-color var(--duration-slow) var(--easing-standard),
+    box-shadow var(--duration-slow) var(--easing-standard),
+    transform var(--duration-slow) var(--easing-emphasis);
 }
 
-.card:hover {
-  border-color: var(--color-text-muted);
+/* Lift and glow on hover; the photo drifts closer. Pointer devices only, so a
+   tap on a phone does not leave a card stuck in its hover state. */
+@media (hover: hover) {
+  .card:hover {
+    transform: translateY(-6px);
+    border-color: var(--color-primary-border);
+    box-shadow: var(--shadow-md), 0 0 0 1px rgb(255 90 96 / 0.08);
+  }
+
+  .card:hover .mediaWrap img {
+    transform: scale(1.06);
+  }
 }
 
-.card:hover .mediaWrap img {
-  transform: scale(1.03);
+.card:active {
+  transform: scale(0.985);
+}
+
+.card:focus-within {
+  border-color: var(--color-primary-border);
 }
 
 .mediaWrap {
@@ -46,7 +63,25 @@
 }
 
 .mediaWrap img {
-  transition: transform var(--duration-slow) var(--easing-standard);
+  transition: transform 900ms var(--easing-emphasis);
+}
+
+/* A soft shade at the foot of the photo, so badges read on bright images. */
+.mediaWrap::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 40%;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.35), transparent);
+  pointer-events: none;
+  opacity: 0.7;
+  transition: opacity var(--duration-slow) var(--easing-standard);
+}
+
+@media (hover: hover) {
+  .card:hover .mediaWrap::after {
+    opacity: 1;
+  }
 }
 
 .wish {
@@ -58,9 +93,11 @@
   height: var(--touch);
   border: 0;
   border-radius: var(--radius-full);
-  background: var(--color-overlay);
-  color: var(--color-text-primary);
+  /* Always a dark disc with a light heart: it sits on a photo, whatever the theme. */
+  background: rgb(10 8 12 / 0.55);
+  color: #ffffff;
   cursor: pointer;
+  transition: transform var(--duration-fast) var(--easing-standard);
 }
 
 .badgeRow {
@@ -313,7 +350,17 @@
 }
 
 .wish[aria-pressed='true'] {
-  color: var(--color-accent);
+  /* Fixed light coral: the disc behind it is dark in both themes. */
+  color: #ff9aa0;
+}
+
+/* The heart pops the moment it is saved. */
+.wish[aria-pressed='true'] svg {
+  animation: heart-pop 420ms var(--easing-emphasis);
+}
+
+.wish:active {
+  transform: scale(0.9);
 }
 
 .detailGrid {
@@ -732,4 +779,530 @@
   align-items: center;
   min-height: var(--touch);
   white-space: nowrap;
+}
+
+/* --- Sticky reserve bar (phones) -------------------------------------------
+   Rendered by the booking card so it shares the card's dates, quote and form.
+   Sits above the bottom navigation and slides up once on arrival. */
+.reserveBar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--gutter);
+  background: var(--color-surface-elevated);
+  border-top: 1px solid var(--color-border);
+  box-shadow: 0 -8px 24px color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  animation: reserveBarIn 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (min-width: 1024px) {
+  .reserveBar {
+    display: none;
+  }
+}
+
+@keyframes reserveBarIn {
+  from {
+    transform: translateY(110%);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.reserveSummary {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  margin: calc(var(--space-1) * -1) calc(var(--space-2) * -1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.reserveSummary:active {
+  background: var(--color-overlay-surface);
+}
+
+.reserveSummary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Re-mounted (via `key`) whenever the total changes, so each new total pops in. */
+.reservePrice {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: var(--font-weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  animation: reservePricePop 280ms ease-out both;
+}
+
+.reservePriceLoading {
+  opacity: 0.5;
+}
+
+@keyframes reservePricePop {
+  from {
+    transform: translateY(4px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.reservePer {
+  font-size: 0.8rem;
+  font-weight: normal;
+  text-decoration: none;
+  color: var(--color-text-secondary);
+}
+
+.reserveDates {
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.reserveChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.15rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-tint);
+  border: 1px solid var(--color-primary-border);
+  color: var(--color-primary-text);
+  font-size: 0.72rem;
+}
+
+.reserveButton {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 8.5rem;
+  min-height: 3.25rem;
+  padding: 0 var(--space-6);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, var(--color-primary), var(--color-primary-press));
+  color: var(--color-on-primary);
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgb(255 90 96 / 0.35);
+  transition: transform 120ms ease, box-shadow 160ms ease, filter 160ms ease;
+}
+
+.reserveButton:hover {
+  filter: brightness(1.06);
+}
+
+.reserveButton:active:not(:disabled) {
+  transform: scale(0.96);
+  box-shadow: 0 2px 8px rgb(255 90 96 / 0.3);
+}
+
+.reserveButton:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 3px;
+}
+
+.reserveButton:disabled {
+  cursor: progress;
+  opacity: 0.75;
+}
+
+.reserveSpinner {
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: reserveSpin 700ms linear infinite;
+}
+
+@keyframes reserveSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.suggestNote {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-tint);
+  border: 1px solid var(--color-primary-border);
+  color: var(--color-primary-text);
+  font-size: 0.85rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reserveBar,
+  .reservePrice {
+    animation: none;
+  }
+  .reserveButton,
+  .reserveSummary {
+    transition: none;
+  }
+}
+
+/* Day party / night party / overnight choice at the top of the booking card. */
+.slotPicker {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.slotPickerTitle {
+  margin: 0 0 var(--space-1);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.slotChoice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--touch, 44px);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--easing-standard),
+    background var(--duration-fast) var(--easing-standard),
+    transform var(--duration-fast) var(--easing-standard);
+}
+
+.slotChoice:hover:not(:disabled) {
+  border-color: var(--color-primary-border);
+}
+
+.slotChoice:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.slotChoice:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.slotChoice:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.slotChoiceActive {
+  border-color: var(--color-primary);
+  background: var(--color-primary-tint);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.slotChoiceText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.slotChoiceLabel {
+  font-weight: 700;
+}
+
+.slotChoiceDetail {
+  font-size: 0.8rem;
+  color: var(--color-text-secondary);
+}
+
+.slotChoicePrice {
+  flex-shrink: 0;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.slotChoiceWeekend {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.slotChoicePer {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.slotSingle {
+  margin: 0 0 var(--space-3);
+  font-size: 0.9rem;
+  color: var(--color-text-secondary);
+}
+
+.slotSingle strong {
+  color: var(--color-text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotChoice {
+    transition: none;
+  }
+}
+
+/* --- Booking card as a bottom sheet on phones -----------------------------
+   From 1024px the card sits in the page, sticky beside the listing. Below it
+   the page carries no calendar at all: the card's panel is hidden until the
+   sticky Reserve bar opens it as a sheet, Airbnb-style. The aside itself
+   becomes `display: contents` so its fixed children (sheet, bar) are all that
+   remain of it in the layout. */
+.bookingPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Same as `.booking form`, for when the open sheet is portalled out of it. */
+.bookingPanel form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.sheetHead,
+.sheetFoot,
+.sheetBackdrop {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .booking {
+    display: contents;
+  }
+
+  .bookingPanel {
+    display: none;
+  }
+
+  .bookingPanelOpen {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 70;
+    display: flex;
+    max-height: calc(100dvh - 2.5rem);
+    padding: 0 var(--gutter);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--color-surface-elevated);
+    border-radius: 1.25rem 1.25rem 0 0;
+    box-shadow: 0 -16px 48px rgb(8 6 9 / 0.28);
+    animation: sheetUp 340ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .sheetBackdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    display: block;
+    border: 0;
+    padding: 0;
+    background: rgb(8 6 9 / 0.5);
+    animation: sheetFade 240ms ease-out both;
+  }
+
+  .bookingPanelOpen .sheetHead {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    margin: 0 calc(var(--gutter) * -1);
+    padding: var(--space-5) var(--gutter) var(--space-3);
+    background: var(--color-surface-elevated);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .bookingPanelOpen .sheetFoot {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin: 0 calc(var(--gutter) * -1);
+    padding: var(--space-3) var(--gutter) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    background: var(--color-surface-elevated);
+    border-top: 1px solid var(--color-border);
+  }
+
+  /* The sheet has its own title and Save; the bar has Reserve. */
+  .panelPrice,
+  .panelReserve {
+    display: none;
+  }
+}
+
+.sheetHandle {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  width: 2.5rem;
+  height: 0.3rem;
+  border-radius: var(--radius-full);
+  background: var(--color-border-strong, var(--color-border));
+  transform: translateX(-50%);
+}
+
+.sheetHeadText {
+  min-width: 0;
+}
+
+.sheetTitle {
+  margin: 0;
+  font-family: var(--font-heading, var(--font-display));
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.sheetSub {
+  margin: 0.2rem 0 0;
+  color: var(--color-text-secondary);
+  font-size: 0.85rem;
+}
+
+.sheetClose {
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.sheetClose:focus-visible,
+.sheetSave:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.sheetTotal {
+  display: grid;
+  min-width: 0;
+}
+
+.sheetTotalAmount {
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: var(--font-weight-medium);
+  animation: reservePricePop 280ms ease-out both;
+}
+
+.sheetTotalNote {
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheetSave {
+  flex-shrink: 0;
+  min-width: 7rem;
+  min-height: 3rem;
+  padding: 0 var(--space-6);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-text-primary);
+  color: var(--color-background);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--easing-standard), opacity var(--duration-fast);
+}
+
+.sheetSave:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sheetSave:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+@keyframes sheetUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes sheetFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bookingPanelOpen,
+  .sheetBackdrop {
+    animation: none;
+  }
+}
+
+/* The booking card's wrapper takes no room on a phone: everything in it is
+   fixed (the sheet and the Reserve bar). */
+@media (max-width: 1023px) {
+  .stickyBooking {
+    display: contents;
+  }
 }

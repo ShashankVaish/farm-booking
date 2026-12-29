@@ -1,0 +1,341 @@
+/* ===========================================================================
+   Listing page pieces, Airbnb-style: round photo buttons, title actions,
+   facilities with icons, and a folding description.
+   =========================================================================== */
+
+/* --- Buttons over the hero photo (phones) --------------------------------- */
+
+.heroActions {
+  position: absolute;
+  inset: var(--space-3) var(--gutter) auto;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.heroActionsEnd {
+  display: flex;
+  gap: var(--space-3);
+}
+
+@media (min-width: 1024px) {
+  .heroActions {
+    display: none;
+  }
+}
+
+/* A white disc with a dark icon, whatever the theme: it sits on a photo. */
+.roundButton {
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: rgb(255 255 255 / 0.94);
+  color: #1c1719;
+  box-shadow: 0 2px 10px rgb(8 6 9 / 0.18);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform var(--duration-fast) var(--easing-standard);
+}
+
+.roundButton:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.roundButton:focus-visible,
+.textAction:focus-visible,
+.outlineButton:focus-visible,
+.moreLink:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.roundButton[aria-pressed='true'] {
+  color: #e8414b;
+}
+
+/* --- Share / Save beside the title (wider screens) ------------------------ */
+
+.titleActions {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .titleActions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+}
+
+.textAction {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.5rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--fs-body-small);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.textAction:hover {
+  background: var(--color-overlay-surface, var(--color-surface));
+}
+
+.textAction[aria-pressed='true'] svg {
+  color: #e8414b;
+}
+
+/* --- Facilities ------------------------------------------------------------ */
+
+.amenities {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4) var(--space-6);
+}
+
+@media (min-width: 560px) {
+  .amenities {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.amenity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  font-size: var(--fs-body);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.amenityIcon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-text-primary);
+}
+
+.outlineButton {
+  margin-top: var(--space-6);
+  min-height: 3rem;
+  padding: 0 var(--space-6);
+  border: 1px solid var(--color-text-primary);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--easing-standard);
+}
+
+.outlineButton:hover {
+  background: var(--color-surface);
+}
+
+@media (max-width: 559px) {
+  .outlineButton {
+    width: 100%;
+  }
+}
+
+/* --- Description ------------------------------------------------------------ */
+
+.description {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--fs-body);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.descriptionClamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  overflow: hidden;
+}
+
+.moreLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.moreChevron {
+  transition: transform var(--duration-fast) var(--easing-standard);
+}
+
+.moreChevronOpen {
+  transform: rotate(90deg);
+}
+
+/* --- Reviews ---------------------------------------------------------------- */
+
+.reviewGrid {
+  display: grid;
+  gap: var(--space-6) var(--space-8);
+}
+
+@media (min-width: 768px) {
+  .reviewGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.review {
+  min-width: 0;
+}
+
+.reviewHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.reviewAvatar {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  font-weight: 800;
+}
+
+.reviewName {
+  display: block;
+  font-weight: 700;
+}
+
+.reviewMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: 0.82rem;
+}
+
+.reviewStars {
+  display: inline-flex;
+  gap: 1px;
+  color: var(--color-text-primary);
+}
+
+.reviewBody {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-primary);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reviewBodyClamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+.reviewReply {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  border-left: 2px solid var(--color-primary);
+  border-radius: 4px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--fs-body-small);
+}
+
+.reviewReply strong {
+  color: var(--color-text-primary);
+}
+
+.reviewDialogBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: end center;
+  background: rgb(8 6 9 / 0.5);
+}
+
+@media (min-width: 768px) {
+  .reviewDialogBackdrop {
+    place-items: center;
+  }
+}
+
+.reviewDialog {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 44rem);
+  max-height: 90dvh;
+  background: var(--color-surface-elevated);
+  border-radius: 1.25rem 1.25rem 0 0;
+  box-shadow: 0 -16px 48px rgb(8 6 9 / 0.28);
+  overflow: hidden;
+}
+
+@media (min-width: 768px) {
+  .reviewDialog {
+    border-radius: var(--radius-lg);
+  }
+}
+
+.reviewDialogHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.reviewDialogTitle {
+  margin: 0;
+  font-family: var(--font-heading, var(--font-display));
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+.reviewDialogList {
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

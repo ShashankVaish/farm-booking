@@ -42,6 +42,8 @@ export type ApiProperty = {
   basePrice: number | string;
   weekendPrice?: number | string | null;
   extraGuestCharge?: number | string | null;
+  /** Flat price for one day party; empty means the night party (listing) price. */
+  dayPartyPrice?: number | string | null;
   partyRules?: string | null;
   propertyRules?: string | null;
   cancellationPolicy?: string | null;
@@ -54,6 +56,8 @@ export type ApiProperty = {
   */
   isTrusted?: boolean;
   trustedAt?: string | null;
+  /** Admin switch; false hides the listing's reviews and rating from guests. */
+  reviewsVisible?: boolean;
   averageRating?: number | string;
   reviewCount?: number;
   images?: ApiPropertyImage[];
@@ -117,6 +121,8 @@ export type AuthUser = {
   name: string;
   role: 'CUSTOMER' | 'OWNER' | 'ADMIN';
   phone?: string | null;
+  /** True once the current phone number was confirmed with a code. */
+  phoneVerified?: boolean;
 };
 
 export const PROPERTY_TYPE_LABEL: Record<string, string> = {

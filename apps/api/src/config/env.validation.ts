@@ -77,27 +77,62 @@ export class EnvironmentVariables {
   LOG_LEVEL?: string;
 
   /*
-    Instamojo (API v1.1). Optional at boot so the rest of the API can run
-    without a gateway — the checkout page then reports payments as not
-    configured — but all three are needed to take a payment: key and token to
-    call the API, salt to verify webhooks.
+    PhonePe Payment Gateway (Standard Checkout v2). Optional at boot so the
+    rest of the API can run without a gateway — the checkout page then reports
+    payments as not configured — but the client id and secret are needed to
+    take a payment, and the webhook username and password to accept webhooks.
+    PHONEPE_ENV picks the host: PRODUCTION credentials are refused by the
+    sandbox and the other way round.
+  */
+  @IsOptional()
+  @IsIn(['PRODUCTION', 'SANDBOX'])
+  PHONEPE_ENV?: string;
+
+  @IsOptional()
+  @IsString()
+  PHONEPE_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  PHONEPE_CLIENT_SECRET?: string;
+
+  /** The client version shown next to the credentials; usually 1. */
+  @IsOptional()
+  @IsString()
+  PHONEPE_CLIENT_VERSION?: string;
+
+  /** The pair set on the webhook in the PhonePe dashboard. */
+  @IsOptional()
+  @IsString()
+  PHONEPE_WEBHOOK_USERNAME?: string;
+
+  @IsOptional()
+  @IsString()
+  PHONEPE_WEBHOOK_PASSWORD?: string;
+
+  /*
+    WhatsApp Cloud API (Meta). Optional: without the token and phone number id
+    nothing is sent on WhatsApp and every other channel works as before. Only
+    approved templates are sent, and only to users who verified their phone
+    and opted in — see docs/whatsapp.md.
   */
   @IsOptional()
   @IsString()
-  INSTAMOJO_API_KEY?: string;
+  WHATSAPP_ACCESS_TOKEN?: string;
 
   @IsOptional()
   @IsString()
-  INSTAMOJO_AUTH_TOKEN?: string;
+  WHATSAPP_PHONE_NUMBER_ID?: string;
 
+  /** Graph API version, e.g. v21.0. */
   @IsOptional()
   @IsString()
-  INSTAMOJO_SALT?: string;
+  WHATSAPP_API_VERSION?: string;
 
-  /** Only for pointing at a sandbox; defaults to the live API. */
+  /** The language the templates were approved in; "en" by default. */
   @IsOptional()
   @IsString()
-  INSTAMOJO_BASE_URL?: string;
+  WHATSAPP_TEMPLATE_LANGUAGE?: string;
 
   /**
    * Where the gateway sends the browser back after checkout, and where it
@@ -142,10 +177,21 @@ export class EnvironmentVariables {
   @IsString()
   WEB_APP_URL?: string;
 
-  /** Redis connection for OTP state. Falls back to an in-memory store if unset. */
+  /**
+   * Redis, for OTP state and the email/WhatsApp delivery queue. Unset, OTPs
+   * use an in-memory store and messages are sent in-process without retries.
+   */
   @IsOptional()
   @IsString()
   REDIS_URL?: string;
+
+  /**
+   * "off" stops this process from sending queued messages (it still queues
+   * them). Only for running several API instances with one sender.
+   */
+  @IsOptional()
+  @IsIn(['on', 'off'])
+  DELIVERY_WORKER?: string;
 
   @IsOptional()
   @IsString()
@@ -166,6 +212,36 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   RENFLAIR_API_KEY?: string;
+
+  /**
+   * Renflair WhatsApp key (a separate key from the SMS one). When set, login
+   * and signup codes go on WhatsApp first, falling back to SMS_PROVIDER.
+   */
+  @IsOptional()
+  @IsString()
+  RENFLAIR_WHATSAPP_API_KEY?: string;
+
+  /** "off" keeps codes on SMS even with a WhatsApp key present. */
+  @IsOptional()
+  @IsString()
+  OTP_WHATSAPP?: string;
+
+  /** "off" disables the Redis cache of public API responses. */
+  @IsOptional()
+  @IsString()
+  RESPONSE_CACHE?: string;
+
+  /**
+   * The website's /revalidate URL and its shared secret. When both are set,
+   * any change in the API refreshes the website's cached pages at once.
+   */
+  @IsOptional()
+  @IsString()
+  WEB_REVALIDATE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  REVALIDATE_SECRET?: string;
 
   /**
    * Email. All optional: with no MAIL_PROVIDER the console transport is used,
